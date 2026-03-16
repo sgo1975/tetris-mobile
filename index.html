@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tetris Pro Mobile - Final</title>
+    <style>
+        body {
+            background: #121212;
+            color: #fff;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none;
+        }
+        #game-wrapper {
+            position: relative;
+            display: flex;
+            gap: 10px;
+            padding: 15px;
+            background: #2a2a2a;
+            border: 4px solid #444;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+        }
+        canvas {
+            display: block;
+            background-color: #000;
+        }
+        #tetris {
+            border: 2px solid #000;
+        }
+        .side-panel {
+            display: flex;
+            flex-direction: column;
+            width: 110px;
+        }
+        .stat-box {
+            background: #000;
+            padding: 10px;
+            margin-bottom: 10px;
+            border: 2px solid #555;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .stat-label { 
+            font-size: 12px; 
+            color: #0f0; 
+            margin-bottom: 8px; 
+            letter-spacing: 1px;
+            width: 100%;
+            text-align: center;
+        }
+        .stat-value { font-size: 20px; font-weight: bold; color: #fff; }
+        
+        #next {
+            background: #000;
+            /* Kein Rahmen hier, da die stat-box den Rahmen bildet */
+        }
+
+        #game-over {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+        }
+        #game-over h2 { color: #f00; font-size: 28px; margin-bottom: 15px; }
+        #game-over button {
+            padding: 10px 20px;
+            background: #0f0;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+            font-family: inherit;
+        }
+
+        #controls {
+            margin-top: 25px;
+            display: grid;
+            grid-template-columns: repeat(3, 70px);
+            grid-template-rows: repeat(2, 60px);
+            gap: 15px;
+        }
+        .ctrl-btn {
+            background: #333;
+            border: 2px solid #666;
+            color: white;
+            font-size: 24px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .ctrl-btn:active { background: #0f0; color: #000; }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div id="game-over">
+        <h2>GAME OVER</h2>
+        <div id="final-score" style="margin-bottom: 15px;">SCORE: 0</div>
+        <button onclick="resetGame()">PLAY AGAIN</button>
+    </div>
+    
+    <canvas id="tetris" width="240" height="480"></canvas>
+    
+    <div class="side-panel">
+        <div class="stat-box">
+            <div class="stat-label">NEXT</div>
+            <canvas id="next" width="80" height="80"></canvas>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">SCORE</div>
+            <div id="score" class="stat-value">0</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">LINES</div>
+            <div id="lines" class="stat-value">0</div>
+        </div>
+    </div>
+</div>
+
+<div id="controls">
+    <div class="ctrl-btn" onmousedown="playerMove(-1)" ontouchstart="playerMove(-1)">←</div>
+    <div class="ctrl-btn" onmousedown="playerRotate(1)" ontouchstart="playerRotate(1)">↻</div>
+    <div class="ctrl-btn" onmousedown="playerMove(1)" ontouchstart="playerMove(1)">→</div>
+    <div></div>
+    <div class="ctrl-btn" onmousedown="playerDrop()" ontouchstart="playerDrop()">↓</div>
+</div>
+
+<script>
+const canvas = document.getElementById('tetris');
+const context = canvas.getContext('2d');
+const nextCanvas = document.getElementById('next');
+const nextContext = nextCanvas.getContext('2d');
+
+const SIZE = 24;
+const NEXT_SIZE = 20; // Etwas kleinerer Scale für die Vorschau-Box
+context.scale(SIZE, SIZE);
+nextContext.scale(NEXT_SIZE, NEXT_SIZE);
+
+const colors = [
+    null,
+    '#FF0D72', '#0DC2FF', '#0DFF72',
+    '#F538FF', '#FF8E0D', '#FFE138', '#3877FF',
+];
+
+function createPiece(type) {
+    if (type === 'I') return [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]];
+    if (type === 'L') return [[0,0,2],[2,2,2],[0,0,0]];
+    if (type === 'J') return [[3,0,0],[3,3,3],[0,0,0]];
+    if (type === 'O') return [[4,4],[4,4]];
+    if (type === 'Z') return [[5,5,0],[0,5,5],[0,0,0]];
+    if (type === 'S') return [[0,6,6],[6,6,0],[0,0,0]];
+    if (type === 'T') return [[0,7,0],[7,7,7],[0,0,0]];
+}
+
+function createMatrix(w, h) {
+    const matrix = [];
+    while (h--) matrix.push(new Array(w).fill(0));
+    return matrix;
+}
+
+function drawMatrix(matrix, offset, ctx) {
+    matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+            if (value !== 0) {
+                ctx.fillStyle = value === 'white' ? 'white' : colors[value];
+                ctx.fillRect(x + offset.x, y + offset.y, 1, 1);
+                ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+                ctx.lineWidth = 0.05;
+                ctx.strokeRect(x + offset.x, y + offset.y, 1, 1);
+            }
+        });
+    });
+}
+
+function draw() {
+    context.fillStyle = '#000';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+
+    drawMatrix(arena, {x: 0, y: 0}, context);
+    drawMatrix(player.matrix, player.pos, context);
+    
+    // Nächster Stein Vorschau
+    nextContext.fillStyle = '#000';
+    nextContext.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+    
+    // Zentrierungs-Berechnung für die 4x4 Vorschau Box (Next Box)
+    const piece = player.next;
+    const nx = (4 - piece[0].length) / 2;
+    const ny = (4 - piece.length) / 2;
+    drawMatrix(piece, {x: nx, y: ny}, nextContext);
+}
+
+function merge(arena, player) {
+    player.matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+            if (value !== 0) {
+                arena[y + player.pos.y][x + player.pos.x] = value;
+            }
+        });
+    });
+}
+
+function collide(arena, player) {
+    const [m, o] = [player.matrix, player.pos];
+    for (let y = 0; y < m.length; ++y) {
+        for (let x = 0; x < m[y].length; ++x) {
+            if (m[y][x] !== 0 &&
+               (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+async function arenaSweep() {
+    let rowCount = 1;
+    let fullRows = [];
+    for (let y = arena.length - 1; y > 0; --y) {
+        if (arena[y].every(v => v !== 0)) fullRows.push(y);
+    }
+    if (fullRows.length > 0) {
+        fullRows.forEach(y => arena[y].fill('white'));
+        draw();
+        await new Promise(r => setTimeout(r, 100));
+        fullRows.forEach(y => {
+            const row = arena.splice(y, 1)[0].fill(0);
+            arena.unshift(row);
+            player.score += rowCount * 10;
+            player.lines += 1;
+            rowCount *= 2;
+        });
+        updateScore();
+    }
+}
+
+function rotate(matrix, dir) {
+    for (let y = 0; y < matrix.length; ++y) {
+        for (let x = 0; x < y; ++x) {
+            [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+        }
+    }
+    if (dir > 0) matrix.forEach(row => row.reverse());
+    else matrix.reverse();
+}
+
+function playerDrop() {
+    if (gameOver) return;
+    player.pos.y++;
+    if (collide(arena, player)) {
+        player.pos.y--;
+        merge(arena, player);
+        playerReset();
+        arenaSweep();
+        updateScore();
+    }
+    dropCounter = 0;
+}
+
+function playerMove(dir) {
+    if (gameOver) return;
+    player.pos.x += dir;
+    if (collide(arena, player)) player.pos.x -= dir;
+}
+
+function playerRotate(dir) {
+    if (gameOver) return;
+    const pos = player.pos.x;
+    let offset = 1;
+    rotate(player.matrix, dir);
+    while (collide(arena, player)) {
+        player.pos.x += offset;
+        offset = -(offset + (offset > 0 ? 1 : -1));
+        if (offset > player.matrix[0].length) {
+            rotate(player.matrix, -dir);
+            player.pos.x = pos;
+            return;
+        }
+    }
+}
+
+function playerReset() {
+    const pieces = 'ILJOTSZ';
+    player.matrix = player.next || createPiece(pieces[pieces.length * Math.random() | 0]);
+    player.next = createPiece(pieces[pieces.length * Math.random() | 0]);
+    player.pos.y = 0;
+    player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+    if (collide(arena, player)) {
+        gameOver = true;
+        document.getElementById('game-over').style.display = 'flex';
+        document.getElementById('final-score').innerText = "SCORE: " + player.score;
+    }
+}
+
+function updateScore() {
+    document.getElementById('score').innerText = player.score;
+    document.getElementById('lines').innerText = player.lines;
+}
+
+function resetGame() {
+    arena.forEach(row => row.fill(0));
+    player.score = 0;
+    player.lines = 0;
+    gameOver = false;
+    document.getElementById('game-over').style.display = 'none';
+    updateScore();
+    playerReset();
+}
+
+const arena = createMatrix(10, 20);
+const player = { pos: {x: 0, y: 0}, matrix: null, next: null, score: 0, lines: 0 };
+
+document.addEventListener('keydown', e => {
+    if (e.key === "ArrowLeft") playerMove(-1);
+    if (e.key === "ArrowRight") playerMove(1);
+    if (e.key === "ArrowDown") playerDrop();
+    if (e.key === "ArrowUp" || e.key.toLowerCase() === "x") playerRotate(1);
+    if (e.key.toLowerCase() === "z") playerRotate(-1);
+});
+
+let dropCounter = 0;
+let dropInterval = 800;
+let lastTime = 0;
+let gameOver = false;
+
+function update(time = 0) {
+    if (!gameOver) {
+        const deltaTime = time - lastTime;
+        lastTime = time;
+        dropCounter += deltaTime;
+        if (dropCounter > dropInterval) playerDrop();
+        draw();
+    }
+    requestAnimationFrame(update);
+}
+
+playerReset();
+updateScore();
+update();
+</script>
+</body>
+</html>
